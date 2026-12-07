@@ -16,13 +16,11 @@ from llmstxt_api.schemas import (
     MonitoringHistoryResponse,
 )
 from llmstxt_api.services.payment import (
-    create_checkout_session,
     cancel_subscription as stripe_cancel_subscription,
     get_subscription_status,
     PaymentError,
 )
 from llmstxt_api.routes.auth import get_current_user, require_auth
-from llmstxt_core.templates import DEFAULT_SECTOR, get_default_goal
 
 router = APIRouter()
 
@@ -39,30 +37,7 @@ async def create_subscription(
     Initiates Stripe Checkout session for subscription payment.
     Returns checkout URL for frontend to redirect user to.
     """
-    # Apply defaults for sector and goal
-    sector = request.sector or DEFAULT_SECTOR
-    goal = request.goal or get_default_goal(request.template)
-
-    try:
-        customer_email = request.email or (user.email if user else None)
-        checkout = await create_checkout_session(
-            url=str(request.url),
-            template=request.template,
-            sector=sector,
-            goal=goal,
-            success_url=request.success_url,
-            cancel_url=request.cancel_url,
-            customer_email=customer_email,
-            user_email=user.email if user else None,
-        )
-
-        return CheckoutSessionResponse(
-            session_id=checkout["session_id"],
-            checkout_url=checkout["checkout_url"],
-        )
-
-    except PaymentError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    raise HTTPException(status_code=410, detail="Paid monitoring subscriptions have been retired")
 
 
 @router.get("/subscriptions", response_model=list[SubscriptionResponse])
