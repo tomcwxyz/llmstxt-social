@@ -20,8 +20,7 @@ from llmstxt_api.schemas import (
     DismissFindingsRequest,
     RecalculatedScoreResponse,
 )
-from llmstxt_api.tasks.generate import generate_free_task, generate_paid_task
-from llmstxt_api.services.payment import verify_payment_intent, PaymentError
+from llmstxt_api.tasks.generate import generate_paid_task
 from llmstxt_api.routes.auth import get_current_user, require_auth
 from llmstxt_core.templates import (
     get_sectors_for_template,
@@ -44,8 +43,7 @@ async def generate_free(
 
     - Rate limited to 10 requests per day per IP
     - Result expires after 7 days
-    - When PAYMENTS_ENABLED is false (default), runs the full pipeline
-      (enrichment + quality assessment); otherwise basic generation only
+    - Runs the full pipeline (enrichment + quality assessment) for free
     """
     # Per-IP daily rate limiting is enforced by RateLimitMiddleware (see
     # llmstxt_api.middleware.rate_limit) — important cost control now that
@@ -71,14 +69,8 @@ async def generate_free(
     await db.commit()
     await db.refresh(job)
 
-    # Queue background task. With one-time payments disabled, the free tier
-    # gets the full pipeline (enrichment + assessment) — same rate limit and
-    # 7-day expiry, just no gate. generate_paid_task only needs the job id
-    # and generation params; it never reads payment fields.
-    if settings.payments_enabled:
-        generate_free_task.delay(str(job.id), str(request.url), request.template, sector, goal)
-    else:
-        generate_paid_task.delay(str(job.id), str(request.url), request.template, sector, goal)
+    # Queue the full assessment pipeline without a payment gate.
+    generate_paid_task.delay(str(job.id), str(request.url), request.template, sector, goal)
 
     return JobResponse.model_validate(job)
 
@@ -98,71 +90,7 @@ async def generate_paid(
     - Result valid for 30 days
     - Links to user account if authenticated (viewable in dashboard)
     """
-    # Kill switch: refuse before touching the DB or Stripe. The free
-    # endpoint already provides the full pipeline while this is off.
-    if not settings.payments_enabled:
-        raise HTTPException(
-            status_code=403, detail="One-time payments are currently disabled"
-        )
-
-    # Check for duplicate job with same payment_intent_id
-    existing_job = await db.execute(
-        select(GenerationJob).where(
-            GenerationJob.payment_intent_id == request.payment_intent_id
-        )
-    )
-    existing = existing_job.scalar_one_or_none()
-
-    if existing:
-        # Return existing job instead of creating duplicate
-        return JobResponse.model_validate(existing)
-
-    # Verify payment intent with Stripe
-    try:
-        payment_info = await verify_payment_intent(request.payment_intent_id)
-    except PaymentError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-    # Apply defaults for sector and goal
-    sector = request.sector or DEFAULT_SECTOR
-    goal = request.goal or get_default_goal(request.template)
-
-    # Link to user via payment metadata if not authenticated
-    if not user:
-        customer_email = payment_info.get("metadata", {}).get("customer_email")
-        if customer_email:
-            user_result = await db.execute(
-                select(User).where(User.email == customer_email.lower())
-            )
-            user = user_result.scalar_one_or_none()
-            if not user:
-                user = User(email=customer_email.lower())
-                db.add(user)
-                await db.flush()
-
-    # Create job - link to user if authenticated
-    job = GenerationJob(
-        id=uuid.uuid4(),
-        user_id=user.id if user else None,
-        url=str(request.url),
-        template=request.template,
-        sector=sector,
-        goal=goal,
-        tier="paid",
-        status="pending",
-        payment_intent_id=request.payment_intent_id,
-        amount_paid=payment_info["amount"],
-        expires_at=datetime.utcnow() + timedelta(days=30),
-    )
-
-    db.add(job)
-    await db.commit()
-    await db.refresh(job)
-
-    # Queue background task
-    generate_paid_task.delay(str(job.id), str(request.url), request.template, sector, goal)
-
-    return JobResponse.model_validate(job)
+    raise HTTPException(status_code=410, detail="Paid assessments have been retired; use /api/generate/free")
 
 
 @router.get("/jobs/{job_id}", response_model=JobResponse)
