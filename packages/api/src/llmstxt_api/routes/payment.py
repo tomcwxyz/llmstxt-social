@@ -31,48 +31,7 @@ async def create_payment_intent(request: CreatePaymentIntentRequest):
 
     Returns client_secret for frontend to complete payment.
     """
-    # Kill switch for one-time payments. The webhook below stays live —
-    # monitoring subscriptions depend on it and are not gated by this flag.
-    if not settings.payments_enabled:
-        raise HTTPException(
-            status_code=403, detail="One-time payments are currently disabled"
-        )
-
-    try:
-        # Calculate amount (could vary by template in future)
-        amount = 900  # £9.00 in pence for one-time assessment
-
-        # Apply defaults for sector and goal
-        sector = request.sector or DEFAULT_SECTOR
-        goal = request.goal or get_default_goal(request.template)
-
-        # Build metadata
-        metadata = {
-            "url": str(request.url),
-            "template": request.template,
-            "sector": sector,
-            "goal": goal,
-            "tier": "paid",
-        }
-        if request.customer_email:
-            metadata["customer_email"] = request.customer_email.lower()
-
-        # Create payment intent
-        intent = stripe.PaymentIntent.create(
-            amount=amount,
-            currency="gbp",
-            metadata=metadata,
-            automatic_payment_methods={"enabled": True},
-        )
-
-        return CreatePaymentIntentResponse(
-            client_secret=intent.client_secret,
-            amount=amount,
-            currency="gbp",
-        )
-
-    except stripe.StripeError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    raise HTTPException(status_code=410, detail="Paid assessments have been retired")
 
 
 @router.post("/webhook")
